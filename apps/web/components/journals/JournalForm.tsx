@@ -52,6 +52,61 @@ export interface SubAccount {
 
 type EntryType = 'expense' | 'revenue' | 'transfer';
 
+/** 編集する仕訳（GET /v1/journals/:id の journal） */
+export interface EditableJournal {
+  id: string;
+  journal_date: string;
+  description: string;
+  status: 'draft' | 'approved';
+  contact_id: string | null;
+  classification: string | null;
+  non_monetary_basis: string | null;
+  notes: string | null;
+  amount_political_grant: number | null;
+  amount_political_fund: number | null;
+  amount_public_subsidy: number | null;
+  is_receipt_hard_to_collect: boolean;
+  receipt_hard_to_collect_reason: string | null;
+  is_asset_acquisition: boolean;
+  asset_type: string | null;
+  journal_entries: {
+    account_code: string;
+    sub_account_id: string | null;
+    debit_amount: number;
+    credit_amount: number;
+  }[];
+}
+
+/** フォームで編集できる仕訳か（借方 1 行・貸方 1 行の仕訳だけ） */
+export function isFormEditable(journal: EditableJournal): boolean {
+  const entries = journal.journal_entries;
+  return (
+    entries.length === 2 &&
+    entries.filter((e) => e.debit_amount > 0).length === 1 &&
+    entries.filter((e) => e.credit_amount > 0).length === 1
+  );
+}
+
+/** 仕訳の明細から、フォームの支出・収入・振替のどれかを決める */
+function inferEntryType(journal: EditableJournal, accountCodes: AccountCode[]): EntryType {
+  const typeOf = (code?: string) =>
+    accountCodes.find((a) => a.code === code)?.type ??
+    (code?.startsWith('EXP_') ? 'expense' : code?.startsWith('REV_') ? 'revenue' : undefined);
+  const debit = journal.journal_entries.find((e) => e.debit_amount > 0);
+  const credit = journal.journal_entries.find((e) => e.credit_amount > 0);
+  if (typeOf(debit?.account_code) === 'expense') return 'expense';
+  const creditType = typeOf(credit?.account_code);
+  if (creditType === 'revenue' || creditType === 'equity' || credit?.account_code.startsWith('SUBSIDY_')) {
+    return 'revenue';
+  }
+  return 'transfer';
+}
+
+/** 0 や null は空欄にする（数値の入力欄の初期値） */
+function amountText(value: number | null | undefined): string {
+  return value ? String(value) : '';
+}
+
 interface JournalFormProps {
   ledgerType: 'organization' | 'election';
   ledgerId: string;
@@ -66,6 +121,8 @@ interface JournalFormProps {
   canRegister?: boolean;
   /** 関係者を追加できるか（manageContacts 権限）。true なら台帳に紐付けて関係者を登録できる */
   canManageContacts?: boolean;
+  /** 渡すと編集モード（PUT /v1/journals/:id）。状態（下書き・承認済）は変えない */
+  journal?: EditableJournal;
   onSuccess?: () => void;
   onCancel?: () => void;
 }
@@ -101,32 +158,46 @@ export function JournalForm({
   selectedYear,
   canRegister = true,
   canManageContacts = false,
+  journal,
   onSuccess,
   onCancel,
 }: JournalFormProps) {
   const router = useRouter();
-  const [entryType, setEntryType] = useState<EntryType>('expense');
-  const [date, setDate] = useState(getDefaultDate(selectedYear));
-  const [description, setDescription] = useState('');
-  const [amount, setAmount] = useState('');
+  const isEdit = !!journal;
+  const initialDebit = journal?.journal_entries.find((e) => e.debit_amount > 0);
+  const initialCredit = journal?.journal_entries.find((e) => e.credit_amount > 0);
+  const [entryType, setEntryType] = useState<EntryType>(() =>
+    journal ? inferEntryType(journal, accountCodes) : 'expense',
+  );
+  const [date, setDate] = useState(journal?.journal_date ?? getDefaultDate(selectedYear));
+  const [description, setDescription] = useState(journal?.description ?? '');
+  const [amount, setAmount] = useState(amountText(initialDebit?.debit_amount));
   const [contactsList, setContactsList] = useState<Contact[]>(initialContacts);
-  const [contactId, setContactId] = useState('');
-  const [debitAccountCode, setDebitAccountCode] = useState('');
-  const [creditAccountCode, setCreditAccountCode] = useState('');
-  const [debitSubAccountId, setDebitSubAccountId] = useState('');
-  const [creditSubAccountId, setCreditSubAccountId] = useState('');
-  const [classification, setClassification] = useState<'pre-campaign' | 'campaign'>('campaign');
-  const [politicalGrantAmount, setPoliticalGrantAmount] = useState('');
-  const [politicalFundAmount, setPoliticalFundAmount] = useState('');
-  const [publicSubsidyAmount, setPublicSubsidyAmount] = useState('');
-  const [isFullPublicSubsidy, setIsFullPublicSubsidy] = useState(false);
-  const [nonMonetaryBasis, setNonMonetaryBasis] = useState('');
-  const [notes, setNotes] = useState('');
-  const [isReceiptHardToCollect, setIsReceiptHardToCollect] = useState(false);
-  const [receiptHardToCollectReason, setReceiptHardToCollectReason] = useState('');
+  const [contactId, setContactId] = useState(journal?.contact_id ?? '');
+  const [debitAccountCode, setDebitAccountCode] = useState(initialDebit?.account_code ?? '');
+  const [creditAccountCode, setCreditAccountCode] = useState(initialCredit?.account_code ?? '');
+  const [debitSubAccountId, setDebitSubAccountId] = useState(initialDebit?.sub_account_id ?? '');
+  const [creditSubAccountId, setCreditSubAccountId] = useState(initialCredit?.sub_account_id ?? '');
+  const [classification, setClassification] = useState<'pre-campaign' | 'campaign'>(
+    journal?.classification === 'pre-campaign' ? 'pre-campaign' : 'campaign',
+  );
+  const [politicalGrantAmount, setPoliticalGrantAmount] = useState(amountText(journal?.amount_political_grant));
+  const [politicalFundAmount, setPoliticalFundAmount] = useState(amountText(journal?.amount_political_fund));
+  const [publicSubsidyAmount, setPublicSubsidyAmount] = useState(amountText(journal?.amount_public_subsidy));
+  const [isFullPublicSubsidy, setIsFullPublicSubsidy] = useState(
+    initialCredit?.account_code === PUBLIC_SUBSIDY_ACCOUNT_CODE,
+  );
+  const [nonMonetaryBasis, setNonMonetaryBasis] = useState(journal?.non_monetary_basis ?? '');
+  const [notes, setNotes] = useState(journal?.notes ?? '');
+  const [isReceiptHardToCollect, setIsReceiptHardToCollect] = useState(
+    journal?.is_receipt_hard_to_collect ?? false,
+  );
+  const [receiptHardToCollectReason, setReceiptHardToCollectReason] = useState(
+    journal?.receipt_hard_to_collect_reason ?? '',
+  );
   const [receiptFile, setReceiptFile] = useState<File | null>(null);
-  const [isAssetAcquisition, setIsAssetAcquisition] = useState(false);
-  const [assetType, setAssetType] = useState('');
+  const [isAssetAcquisition, setIsAssetAcquisition] = useState(journal?.is_asset_acquisition ?? false);
+  const [assetType, setAssetType] = useState(journal?.asset_type ?? '');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showAddContactModal, setShowAddContactModal] = useState(false);
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -135,12 +206,15 @@ export function JournalForm({
   const expenseAccounts = accountCodes.filter((a) => a.type === 'expense');
   const revenueAccounts = accountCodes.filter((a) => a.type === 'revenue' || a.type === 'equity');
 
-  useEffect(() => {
+  // 支出・収入・振替を切り替えたら勘定科目を選び直す（編集の初期値を消さないよう、切り替えたときだけ）
+  const changeEntryType = (next: EntryType) => {
+    if (next === entryType) return;
+    setEntryType(next);
     setDebitAccountCode('');
     setCreditAccountCode('');
     setDebitSubAccountId('');
     setCreditSubAccountId('');
-  }, [entryType]);
+  };
 
   const getSubAccountsFor = (accountCode: string) =>
     subAccounts.filter((s) => s.parent_account_code === accountCode);
@@ -214,7 +288,8 @@ export function JournalForm({
       setIsSubmitting(false);
       return;
     }
-    if (status === 'approved' && !isReceiptHardToCollect && !receiptFile) {
+    // 編集では、証憑は登録済みのものがあるので新しいファイルは任意
+    if (!isEdit && status === 'approved' && !isReceiptHardToCollect && !receiptFile) {
       setMessage({ type: 'error', text: '証憑ファイルを選択してください' });
       setIsSubmitting(false);
       return;
@@ -230,10 +305,7 @@ export function JournalForm({
     }
 
     try {
-      const response = await apiFetch('/v1/journals', {
-        method: 'POST',
-        body: JSON.stringify({
-          ledger_id: ledgerId,
+      const payload = {
           journal_date: date,
           description,
           contact_id: entryType !== 'transfer' ? contactId : null,
@@ -245,7 +317,6 @@ export function JournalForm({
           amount_public_subsidy: publicSubsidyAmount ? Number(publicSubsidyAmount) : 0,
           is_receipt_hard_to_collect: isReceiptHardToCollect,
           receipt_hard_to_collect_reason: isReceiptHardToCollect ? receiptHardToCollectReason : null,
-          status,
           is_asset_acquisition: isAssetAcquisition,
           asset_type: isAssetAcquisition ? assetType : null,
           entries: [
@@ -262,18 +333,30 @@ export function JournalForm({
               credit_amount: Number(amount),
             },
           ],
-        }),
-      });
+      };
+      const response = journal
+        ? await apiFetch(`/v1/journals/${journal.id}`, {
+            method: 'PUT',
+            body: JSON.stringify(payload),
+          })
+        : await apiFetch('/v1/journals', {
+            method: 'POST',
+            body: JSON.stringify({ ...payload, ledger_id: ledgerId, status }),
+          });
 
       if (!response.ok) {
-        const json = await response.json();
-        throw new Error(json.error || '登録に失敗しました');
+        const json = await response.json().catch(() => ({}));
+        throw new Error(json.error || (isEdit ? '保存に失敗しました' : '登録に失敗しました'));
       }
 
       const result = await response.json();
-      const journalId = result.data?.id;
+      const journalId = journal?.id ?? result.data?.id;
 
-      const savedText = status === 'draft' ? '下書きを保存しました' : '仕訳を登録しました';
+      const savedText = isEdit
+        ? '仕訳を保存しました'
+        : status === 'draft'
+          ? '下書きを保存しました'
+          : '仕訳を登録しました';
 
       if (uploadFile && journalId) {
         const formData = new FormData();
@@ -299,6 +382,12 @@ export function JournalForm({
       }
 
       setMessage({ type: 'success', text: savedText });
+
+      if (isEdit) {
+        setReceiptFile(null);
+        onSuccess?.();
+        return;
+      }
 
       setDescription('');
       setAmount('');
@@ -327,7 +416,7 @@ export function JournalForm({
     } catch (err) {
       setMessage({
         type: 'error',
-        text: err instanceof Error ? err.message : '登録に失敗しました',
+        text: err instanceof Error ? err.message : isEdit ? '保存に失敗しました' : '登録に失敗しました',
       });
     } finally {
       setIsSubmitting(false);
@@ -336,8 +425,8 @@ export function JournalForm({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    // 即時登録できないロールは承認申請（下書き）として登録する
-    await handleSubmitWithStatus(canRegister ? 'approved' : 'draft');
+    // 編集では状態を変えない。新規で即時登録できないロールは承認申請（下書き）として登録する
+    await handleSubmitWithStatus(journal ? journal.status : canRegister ? 'approved' : 'draft');
   };
 
   const renderAccountSelect = (
@@ -382,20 +471,20 @@ export function JournalForm({
             <Button
               variant={entryType === 'expense' ? 'filled' : 'outline'}
               color="red"
-              onClick={() => setEntryType('expense')}
+              onClick={() => changeEntryType('expense')}
             >
               支出
             </Button>
             <Button
               variant={entryType === 'revenue' ? 'filled' : 'outline'}
-              onClick={() => setEntryType('revenue')}
+              onClick={() => changeEntryType('revenue')}
             >
               収入
             </Button>
             <Button
               variant={entryType === 'transfer' ? 'filled' : 'outline'}
               color="violet"
-              onClick={() => setEntryType('transfer')}
+              onClick={() => changeEntryType('transfer')}
             >
               振替
             </Button>
@@ -660,14 +749,14 @@ export function JournalForm({
               {!isReceiptHardToCollect && (
                 <div>
                   <FileInput
-                    label="証憑ファイル"
-                    required
+                    label={isEdit ? '証憑ファイルを追加' : '証憑ファイル'}
+                    required={!isEdit}
                     accept={Object.keys(RECEIPT_MIME_EXTENSIONS).join(',')}
                     value={receiptFile}
                     onChange={setReceiptFile}
                     placeholder="ファイルを選択"
                   />
-                  {!receiptFile && (
+                  {!receiptFile && !isEdit && (
                     <Text size="xs" c="yellow" mt={4}>
                       証憑のスキャン画像（JPEG・PNG・GIF）またはPDFを選択してください（5MB以下）
                     </Text>
@@ -703,16 +792,18 @@ export function JournalForm({
                 キャンセル
               </Button>
             )}
-            <Button
-              variant="outline"
-              loading={isSubmitting}
-              disabled={isSubmitting}
-              onClick={() => handleSubmitWithStatus('draft')}
-            >
-              下書き保存
-            </Button>
+            {!isEdit && (
+              <Button
+                variant="outline"
+                loading={isSubmitting}
+                disabled={isSubmitting}
+                onClick={() => handleSubmitWithStatus('draft')}
+              >
+                下書き保存
+              </Button>
+            )}
             <Button type="submit" loading={isSubmitting} disabled={isSubmitting}>
-              {canRegister ? '仕訳を登録' : '承認申請'}
+              {isEdit ? '保存' : canRegister ? '仕訳を登録' : '承認申請'}
             </Button>
           </Group>
         </Stack>

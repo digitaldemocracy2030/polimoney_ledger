@@ -194,6 +194,17 @@ export default function ElectionLedgerPage() {
             journals={journals}
             basePath={`/elections/${election.id}/ledger`}
             accountCodes={accountCodes}
+            editContext={{
+              ledgerType: 'election',
+              ledgerId,
+              accountCodes,
+              contacts,
+              subAccounts,
+              canManageContacts,
+              canEditDraft: canSubmit,
+              canEditApproved: canRegister,
+              onChanged: fetchLedger,
+            }}
           />
         </Stack>
       </Card>

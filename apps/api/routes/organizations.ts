@@ -385,11 +385,29 @@ organizationsRouter.get("/:id/ledger", async (c) => {
   const parsedYear = yearParam ? Number.parseInt(yearParam, 10) : NaN;
   const selectedYear = Number.isFinite(parsedYear) ? parsedYear : thisYear;
 
-  const organization = await getOrganizationOr404<{ id: string; name: string }>(
-    supabase,
-    organizationId,
-    "id, name",
-  );
+  // 政治団体の確認と台帳のデータの取得を同時に始める（DB との往復を待つ回数を減らす）
+  const organizationPromise = getOrganizationOr404<
+    { id: string; name: string }
+  >(supabase, organizationId, "id, name");
+  const dataPromise = Promise.all([
+    fetchLedgerJournals(supabase, access.ledgerId, selectedYear),
+    fetchLedgerContacts(supabase, access.ledgerId, access.ownerUserId),
+    fetchLedgerSubAccounts(supabase, access, "political_organization"),
+    fetchAccountCodes("organization", c.get("userId")),
+    supabase
+      .from("ledger_year_closures")
+      .select(
+        "fiscal_year, status, closed_at, unlock_request_id, unlock_expires_at",
+      )
+      .eq("ledger_id", access.ledgerId),
+    supabase
+      .from("journals")
+      .select("journal_date")
+      .eq("ledger_id", access.ledgerId),
+  ]);
+  // 政治団体が無く 404 で抜けるときに、未処理の reject にしない
+  dataPromise.catch(() => {});
+  const organization = await organizationPromise;
 
   try {
     const [
@@ -399,22 +417,7 @@ organizationsRouter.get("/:id/ledger", async (c) => {
       accountCodes,
       closuresResult,
       journalDatesResult,
-    ] = await Promise.all([
-      fetchLedgerJournals(supabase, access.ledgerId, selectedYear),
-      fetchLedgerContacts(supabase, access.ledgerId, access.ownerUserId),
-      fetchLedgerSubAccounts(supabase, access, "political_organization"),
-      fetchAccountCodes("organization", c.get("userId")),
-      supabase
-        .from("ledger_year_closures")
-        .select(
-          "fiscal_year, status, closed_at, unlock_request_id, unlock_expires_at",
-        )
-        .eq("ledger_id", access.ledgerId),
-      supabase
-        .from("journals")
-        .select("journal_date")
-        .eq("ledger_id", access.ledgerId),
-    ]);
+    ] = await dataPromise;
     if (closuresResult.error) throw closuresResult.error;
     if (journalDatesResult.error) throw journalDatesResult.error;
 

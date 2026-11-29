@@ -235,6 +235,18 @@ function OrganizationLedgerContent() {
           journals={journals}
           basePath={`/organizations/${organization.id}/ledger`}
           accountCodes={accountCodes}
+          editContext={{
+            ledgerType: 'organization',
+            ledgerId,
+            accountCodes,
+            contacts,
+            subAccounts,
+            canManageContacts,
+            canEditDraft: canSubmit,
+            canEditApproved: canRegister,
+            isReadOnly: isYearClosed,
+            onChanged: fetchLedger,
+          }}
         />
       </Card>
 

@@ -9,12 +9,12 @@
  */
 
 import { Hono } from "hono";
-import type { SupabaseClient, User } from "@supabase/supabase-js";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   type AppRole,
   roleFromString,
 } from "@polimoney-ledger/shared/permissions.ts";
-import type { AppEnv } from "../lib/types.ts";
+import type { AppEnv, AuthUser } from "../lib/types.ts";
 import type { LedgerType } from "../lib/authz.ts";
 import { httpError } from "../lib/errors.ts";
 
@@ -172,13 +172,13 @@ async function fetchMyLedgers(
   return result;
 }
 
-function metadataString(user: User, key: string): string | null {
+function metadataString(user: AuthUser, key: string): string | null {
   const v = user.user_metadata?.[key];
   return typeof v === "string" && v.length > 0 ? v : null;
 }
 
 function buildMe(
-  user: User,
+  user: AuthUser,
   profile: ProfileRow | null,
   ledgers: MyLedger[],
 ): MeResponse {

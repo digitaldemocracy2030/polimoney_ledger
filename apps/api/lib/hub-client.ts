@@ -427,12 +427,28 @@ export async function getAccountCodes(params?: {
   if (params?.type) searchParams.set("type", params.type);
 
   const query = searchParams.toString() ? `?${searchParams.toString()}` : "";
+  // 勘定科目はマスタなので、しばらく覚えておく（台帳画面を開くたびに Hub に問い合わせない）
+  const cacheKey = `${isTestUser(params?.userId) ? "dev" : "prod"}:${query}`;
+  const cached = accountCodesCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) return cached.data;
+
   const result = await fetchApi<ApiResponse<AccountCode[]>>(
     `/api/v1/master/account-codes${query}`,
     { userId: params?.userId },
   );
+  accountCodesCache.set(cacheKey, {
+    data: result.data,
+    expiresAt: Date.now() + ACCOUNT_CODES_TTL_MS,
+  });
   return result.data;
 }
+
+/** 勘定科目を覚えておく時間 */
+const ACCOUNT_CODES_TTL_MS = 10 * 60 * 1000;
+const accountCodesCache = new Map<
+  string,
+  { data: AccountCode[]; expiresAt: number }
+>();
 
 /**
  * 特定の勘定科目を取得
@@ -957,6 +973,21 @@ export async function syncJournals(
       body: JSON.stringify({ journals }),
       userId: options.userId,
     },
+  );
+  return result.data;
+}
+
+/**
+ * Ledger で削除した仕訳を Hub の公開データから消す。
+ * 同期していない仕訳（Hub に無い）なら deleted: false
+ */
+export async function deleteSyncedJournal(
+  journalSourceId: string,
+  options: { userId?: string } = {},
+): Promise<{ deleted: boolean }> {
+  const result = await fetchApi<ApiResponse<{ deleted: boolean }>>(
+    `/api/v1/sync/journals/${encodeURIComponent(journalSourceId)}`,
+    { method: "DELETE", userId: options.userId },
   );
   return result.data;
 }

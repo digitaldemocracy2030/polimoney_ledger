@@ -36,7 +36,9 @@
 
 | # | タスク | 備考 |
 | --- | --- | --- |
-| 1 | 本番の Web（https://ledger.polimoney.dd2030.org ）をブラウザで一通り操作して確認する（ログイン → 台帳 → 仕訳の登録 → 承認） | 本番の API はテストユーザーで確認済み（`/v1/me`・勘定科目の取得・CORS・台帳画面のデータ・年度締めとロック解除）。2026-11-28 に API の `SUPABASE_SERVICE_ROLE_KEY` が未設定で台帳を引くルートが 500 だったのを設定して解消。画面操作は未確認 |
+| 1 | 本番の Web をブラウザで一通り操作して確認する | 2026-11-29 に本番で確認し、見つかった問題は `fix/web-browser-check` で直した（左のメニューとヘッダーが出ない、仕訳一覧の金額が 2 倍・収入も「支出」と表示、仕訳詳細の科目名がコードのまま、承認済みで登録した仕訳が Hub に同期されない、削除した仕訳が Hub の公開データに残る（Hub の削除 API が要る）、仕訳の編集・削除の画面が無い、API が遅い）。**残り: デプロイ後にもう一度確認** |
+| 1a | 明細が 3 行以上の仕訳の編集画面 | 今の編集フォームは借方 1 行・貸方 1 行の仕訳だけ（それ以外は「この画面では編集できません」と出す） |
+| 1b | API の速さ | DB との往復を減らし（認証を `getClaims`、権限の確認を 1 回の問い合わせに、台帳画面の取得を同時に）、Hub の勘定科目を 10 分キャッシュした。Hub（Azure）は止まっていると最初の応答に数秒かかる。同期（承認・登録・編集）は Hub への呼び出しを順に待つので 1〜2 秒かかる |
 | 2 | ~~Deno Deploy へのデプロイ~~（2026-11-24。Web: https://ledger.polimoney.dd2030.org 、API: https://ledger-api.polimoney.dd2030.org） | Web の環境変数は `NEXT_PUBLIC_SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` だけ（ビルド時に埋め込まれる）。API は `SUPABASE_*` 3 つ・`APP_ENV`・`HUB_API_URL_DEV`（本番の Hub）・`HUB_API_KEY_PROD` / `_DEV` |
 | 3 | ~~Supabase Auth の Site URL と Redirect URLs の設定~~（2026-11-24） | |
 | 4 | ~~Next.js 16 の `middleware.ts` → `proxy.ts` への改名~~（Deno Deploy の Edge ランタイムに `node:v8` が無く middleware が全ページで 500 になったため対応） | |
@@ -171,6 +173,7 @@ Hub に同期する際、`contacts` の情報を匿名化する必要がある�
 
 ## 更新履歴
 
+- 2026-11-29: 本番のブラウザ確認の結果と、仕訳の編集・削除、API の速さの残りを追加
 - 2026-11-24: リポジトリ横断の残タスクを追加。Hub 同期を完了に。API 一覧を削除（コード参照）
 - 2025-12-17: TODO.md を新規作成（TODO_UNIFIED.md から統合）
 - 2024-12-14: TODO_UNIFIED.md 初版作成

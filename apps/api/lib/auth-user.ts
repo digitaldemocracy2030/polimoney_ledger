@@ -6,10 +6,11 @@
  */
 
 import type { User } from "@supabase/supabase-js";
+import type { AuthUser } from "./types.ts";
 import { getSupabasePublishableKey, getSupabaseUrl } from "./supabase.ts";
 
 /** Supabase Auth の user_metadata から表示名を取り出す */
-export function getDisplayName(user: User): string {
+export function getDisplayName(user: AuthUser): string {
   const meta = user.user_metadata ?? {};
   return (meta.display_name as string | undefined) ||
     (meta.full_name as string | undefined) || "";

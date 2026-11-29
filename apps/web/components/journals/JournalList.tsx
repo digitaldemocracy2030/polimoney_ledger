@@ -13,6 +13,8 @@ import {
   Title,
 } from '@mantine/core';
 import Link from 'next/link';
+import { JournalRowActions } from '@/components/journals/JournalRowActions';
+import type { JournalEditContext } from '@/components/journals/JournalRowActions';
 
 interface AccountCode {
   code: string;
@@ -43,6 +45,8 @@ interface JournalListProps {
   journals: Journal[];
   basePath: string;
   accountCodes?: AccountCode[];
+  /** 渡すと各行に「編集」「削除」を出す（権限が無い行には出さない） */
+  editContext?: JournalEditContext;
 }
 
 function createAccountNameGetter(accountCodes?: AccountCode[]): (code: string) => string {
@@ -64,19 +68,59 @@ function formatDate(dateStr: string): string {
   return date.toLocaleDateString('ja-JP', { year: 'numeric', month: '2-digit', day: '2-digit' });
 }
 
+/** 仕訳の金額（借方の合計。貸借が一致する仕訳では貸方の合計と同じ） */
 function calculateTotal(entries: JournalEntry[]): number {
-  return entries.reduce((sum, entry) => sum + entry.debit_amount + entry.credit_amount, 0);
+  return entries.reduce((sum, entry) => sum + entry.debit_amount, 0);
 }
 
-function getIncomeExpenseType(entries: JournalEntry[]): 'income' | 'expense' {
-  const totalDebit = entries.reduce((sum, e) => sum + e.debit_amount, 0);
-  const totalCredit = entries.reduce((sum, e) => sum + e.credit_amount, 0);
-  return totalCredit > totalDebit ? 'income' : 'expense';
+type JournalKind = 'income' | 'expense' | 'transfer';
+
+const KIND_LABELS: Record<JournalKind, { label: string; color: string }> = {
+  income: { label: '収入', color: 'blue' },
+  expense: { label: '支出', color: 'red' },
+  transfer: { label: '振替', color: 'gray' },
+};
+
+/** 勘定科目の種類（Hub の勘定科目。無ければコードの接頭辞から推定する） */
+function createAccountTypeGetter(accountCodes?: AccountCode[]): (code: string) => string | undefined {
+  const typeMap = new Map<string, string>();
+  for (const ac of accountCodes ?? []) typeMap.set(ac.code, ac.type);
+  return (code: string) => {
+    const type = typeMap.get(code);
+    if (type) return type;
+    if (code.startsWith('EXP_')) return 'expense';
+    if (code.startsWith('REV_')) return 'revenue';
+    if (code.startsWith('SUBSIDY_')) return 'subsidy';
+    return undefined;
+  };
 }
 
-export function JournalList({ journals, basePath, accountCodes }: JournalListProps) {
+/**
+ * 収入・支出・振替のどれか。借方に費用があれば支出、貸方に収入（公費負担を含む）があれば収入、
+ * どちらも無ければ（資産どうしの移動など）振替
+ */
+function getJournalKind(
+  entries: JournalEntry[],
+  getAccountType: (code: string) => string | undefined,
+): JournalKind {
+  if (entries.some((e) => e.debit_amount > 0 && getAccountType(e.account_code) === 'expense')) {
+    return 'expense';
+  }
+  if (
+    entries.some((e) => {
+      const type = getAccountType(e.account_code);
+      return e.credit_amount > 0 && (type === 'revenue' || type === 'subsidy');
+    })
+  ) {
+    return 'income';
+  }
+  return 'transfer';
+}
+
+export function JournalList({ journals, basePath, accountCodes, editContext }: JournalListProps) {
   const [filter, setFilter] = useState<string>('all');
   const getAccountName = useMemo(() => createAccountNameGetter(accountCodes), [accountCodes]);
+  const getAccountType = useMemo(() => createAccountTypeGetter(accountCodes), [accountCodes]);
 
   const filteredJournals = useMemo(() => {
     return journals.filter((j) => {
@@ -91,15 +135,15 @@ export function JournalList({ journals, basePath, accountCodes }: JournalListPro
   const totals = useMemo(() => {
     return filteredJournals.reduce(
       (acc, j) => {
-        const type = getIncomeExpenseType(j.journal_entries);
+        const kind = getJournalKind(j.journal_entries, getAccountType);
         const amount = calculateTotal(j.journal_entries);
-        if (type === 'income') acc.income += amount;
-        else acc.expense += amount;
+        if (kind === 'income') acc.income += amount;
+        else if (kind === 'expense') acc.expense += amount;
         return acc;
       },
       { income: 0, expense: 0 },
     );
-  }, [filteredJournals]);
+  }, [filteredJournals, getAccountType]);
 
   return (
     <div>
@@ -130,7 +174,7 @@ export function JournalList({ journals, basePath, accountCodes }: JournalListPro
           <Text c="dimmed">仕訳がありません</Text>
         </Stack>
       ) : (
-        <Table.ScrollContainer minWidth={700}>
+        <Table.ScrollContainer minWidth={editContext ? 860 : 700}>
           <Table striped highlightOnHover>
             <Table.Thead>
               <Table.Tr>
@@ -147,7 +191,7 @@ export function JournalList({ journals, basePath, accountCodes }: JournalListPro
             </Table.Thead>
             <Table.Tbody>
               {filteredJournals.map((journal) => {
-                const type = getIncomeExpenseType(journal.journal_entries);
+                const kind = getJournalKind(journal.journal_entries, getAccountType);
                 const amount = calculateTotal(journal.journal_entries);
                 const debitEntries = journal.journal_entries.filter((e) => e.debit_amount > 0);
                 const creditEntries = journal.journal_entries.filter((e) => e.credit_amount > 0);
@@ -155,8 +199,8 @@ export function JournalList({ journals, basePath, accountCodes }: JournalListPro
                 return (
                   <Table.Tr key={journal.id}>
                     <Table.Td>
-                      <Badge color={type === 'income' ? 'blue' : 'red'} size="sm">
-                        {type === 'income' ? '収入' : '支出'}
+                      <Badge color={KIND_LABELS[kind].color} size="sm">
+                        {KIND_LABELS[kind].label}
                       </Badge>
                     </Table.Td>
                     <Table.Td style={{ whiteSpace: 'nowrap' }}>
@@ -189,14 +233,19 @@ export function JournalList({ journals, basePath, accountCodes }: JournalListPro
                       </Badge>
                     </Table.Td>
                     <Table.Td>
-                      <Button
-                        component={Link}
-                        href={`/journals/${journal.id}`}
-                        variant="subtle"
-                        size="xs"
-                      >
-                        詳細
-                      </Button>
+                      <Group gap={4} wrap="nowrap">
+                        <Button
+                          component={Link}
+                          href={`/journals/${journal.id}`}
+                          variant="subtle"
+                          size="xs"
+                        >
+                          詳細
+                        </Button>
+                        {editContext && (
+                          <JournalRowActions journal={journal} context={editContext} />
+                        )}
+                      </Group>
                     </Table.Td>
                   </Table.Tr>
                 );

@@ -11,7 +11,6 @@
 
 import { Hono } from "hono";
 import type { Context } from "hono";
-import type { SupabaseClient } from "@supabase/supabase-js";
 import type { AppEnv } from "../lib/types.ts";
 import { httpError } from "../lib/errors.ts";
 import { getServiceClient } from "../lib/supabase.ts";
@@ -29,6 +28,7 @@ import {
   hasPermission,
 } from "@polimoney-ledger/shared/permissions.ts";
 import {
+  deleteSyncedJournal,
   isTestUser,
   type SyncContactInput,
   syncContacts,
@@ -167,26 +167,6 @@ function assertCanModify(
   }
 }
 
-/** 仕訳の journal_date を取得する（年度締め確認用） */
-async function getJournalDate(
-  supabase: SupabaseClient,
-  journalId: string,
-): Promise<string> {
-  const { data, error } = await supabase
-    .from("journals")
-    .select("journal_date")
-    .eq("id", journalId)
-    .maybeSingle();
-  if (error) {
-    console.error("Failed to fetch journal:", error);
-    throw httpError(500, "仕訳の取得に失敗しました");
-  }
-  if (!data) {
-    throw httpError(404, "仕訳が見つかりません");
-  }
-  return data.journal_date as string;
-}
-
 /** PostgREST の埋め込み結果（単一 or 配列）から 1 件を取り出す */
 function one<T>(value: T | T[] | null | undefined): T | null {
   if (Array.isArray(value)) return value[0] ?? null;
@@ -320,6 +300,26 @@ journalsRouter.post("/", async (c) => {
     throw httpError(500, "仕訳明細の作成に失敗しました");
   }
 
+  // 承認済みで登録した仕訳は、承認と同じく Hub に同期する（best-effort）
+  if (status === "approved") {
+    try {
+      const { data: created, error: fetchError } = await supabase
+        .from("journals")
+        .select("*, journal_entries (*), contacts (*)")
+        .eq("id", journal.id)
+        .single();
+      if (fetchError) throw fetchError;
+      await syncApprovedJournal(
+        access,
+        created as LedgerJournal,
+        created.journal_entries ?? [],
+        one(created.contacts),
+      );
+    } catch (syncError) {
+      console.error("[Create] Hub sync failed (non-fatal):", syncError);
+    }
+  }
+
   return c.json({ success: true, data: { id: journal.id } }, 201);
 });
 
@@ -337,6 +337,7 @@ journalsRouter.get("/:id", async (c) => {
       `
       id, journal_date, description, status, ledger_id, contact_id,
       classification, non_monetary_basis, notes, amount_public_subsidy,
+      amount_political_grant, amount_political_fund,
       is_receipt_hard_to_collect, receipt_hard_to_collect_reason,
       is_asset_acquisition, asset_type, approved_by_user_id, created_at,
       journal_entries ( id, account_code, sub_account_id, debit_amount, credit_amount ),
@@ -397,7 +398,7 @@ journalsRouter.put("/:id", async (c) => {
   const supabase = c.get("supabase");
 
   // 変更前・変更後どちらの年度も締め済みでないこと
-  await assertYearOpen(access.ledgerId, await getJournalDate(supabase, id));
+  await assertYearOpen(access.ledgerId, access.journal.journal_date);
 
   const update: Record<string, unknown> = {};
   if (body.journal_date !== undefined) {
@@ -545,7 +546,7 @@ journalsRouter.delete("/:id", async (c) => {
   assertCanModify(access, userId);
 
   const supabase = c.get("supabase");
-  await assertYearOpen(access.ledgerId, await getJournalDate(supabase, id));
+  await assertYearOpen(access.ledgerId, access.journal.journal_date);
 
   // 証憑ファイルのパスを控えておく（media_assets は CASCADE で消える）
   const { data: assets } = await supabase
@@ -575,6 +576,15 @@ journalsRouter.delete("/:id", async (c) => {
       .remove(paths);
     if (storageError) {
       console.warn("Failed to remove receipt files (non-fatal):", storageError);
+    }
+  }
+
+  // 承認済み（Hub に同期済みのはず）の仕訳は、公開データからも消す（best-effort）
+  if (access.journal.status === "approved") {
+    try {
+      await deleteSyncedJournal(id, { userId: access.ownerUserId });
+    } catch (syncError) {
+      console.error("[Delete] Hub sync failed (non-fatal):", syncError);
     }
   }
 

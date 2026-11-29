@@ -19,6 +19,7 @@ import {
 } from '@mantine/core';
 import Link from 'next/link';
 import { ApproveButton } from '@/components/common/ApproveButton';
+import { getAccountName } from '@polimoney-ledger/shared/account-codes.ts';
 
 interface JournalEntry {
   id: string;
@@ -46,31 +47,6 @@ interface Journal {
   contacts: { name: string; contact_type: string; address: string | null } | null;
   political_organizations: { name: string } | null;
   elections: { election_name: string } | null;
-}
-
-const ACCOUNT_NAMES: Record<string, string> = {
-  REV_INDIVIDUAL: '個人からの寄附',
-  REV_CORPORATE: '法人からの寄附',
-  REV_POLITICAL_PARTY: '政党からの寄附',
-  REV_OTHER_ORG: 'その他団体からの寄附',
-  REV_DUES: '党費・会費',
-  REV_DONATION_IN_KIND: '寄附（金銭以外）',
-  REV_OTHER: 'その他の収入',
-  EXP_PERSONNEL: '人件費',
-  EXP_OFFICE: '事務所費',
-  EXP_UTILITIES: '光熱水費',
-  EXP_COMMUNICATION: '通信費',
-  EXP_TRAVEL: '交通費',
-  EXP_PRINTING: '印刷費',
-  EXP_ADVERTISING: '広告宣伝費',
-  EXP_MEETING: '会議費',
-  EXP_SUPPLIES: '備品・消耗品費',
-  EXP_RESEARCH: '調査研究費',
-  EXP_OTHER: 'その他の支出',
-};
-
-function getAccountName(code: string): string {
-  return ACCOUNT_NAMES[code] || code;
 }
 
 function formatAmount(amount: number): string {

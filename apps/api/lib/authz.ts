@@ -56,16 +56,29 @@ export interface JournalRef {
   journal_date: string;
 }
 
-const LEDGER_COLUMNS = "id, owner_user_id, ledger_type";
+/** 台帳と、そのユーザーのメンバー行（1 回の問い合わせで取る） */
+const LEDGER_COLUMNS =
+  "id, owner_user_id, ledger_type, ledger_members!ledger_members_ledger_id_fkey(role, user_id)";
+
+type LedgerWithMembership = LedgerRow & {
+  ledger_members: { role: string; user_id: string }[] | null;
+};
 
 /**
- * 指定に一致する台帳の候補を取得する（作成日時の昇順）
+ * 指定に一致する台帳の候補を、ユーザーのメンバー行と一緒に取得する（作成日時の昇順）
  * - ledgerId: 台帳 ID
  * - organizationId: ledgers.organization_id（政治団体台帳）
  * - electionId: ledgers.election_id（選挙台帳）
  */
-export async function findLedgers(target: LedgerTarget): Promise<LedgerRow[]> {
-  let query = getServiceClient().from("ledgers").select(LEDGER_COLUMNS);
+async function findLedgers(
+  target: LedgerTarget,
+  userId: string,
+): Promise<LedgerWithMembership[]> {
+  let query = getServiceClient()
+    .from("ledgers")
+    .select(LEDGER_COLUMNS)
+    // 埋め込んだメンバー行だけを本人の行に絞る（台帳の行は絞らない）
+    .eq("ledger_members.user_id", userId);
   if ("ledgerId" in target) {
     query = query.eq("id", target.ledgerId);
   } else if ("organizationId" in target) {
@@ -79,20 +92,26 @@ export async function findLedgers(target: LedgerTarget): Promise<LedgerRow[]> {
   }
   const { data, error } = await query.order("created_at", { ascending: true });
   if (error) throw error;
-  return (data ?? []) as LedgerRow[];
+  return (data ?? []) as unknown as LedgerWithMembership[];
 }
 
 /**
  * ユーザーの台帳アクセス情報を取得する。オーナーでもメンバーでもなければ null。
  * 候補が複数ある場合（同じ政治団体に複数の台帳）は、ユーザーがアクセスできる最初の台帳を返す。
+ * 台帳とメンバー行は 1 回の問い合わせで取る（DB との往復を減らすため）。
  */
 export async function getLedgerAccess(
   userId: string,
   target: LedgerTarget,
 ): Promise<LedgerAccess | null> {
-  const ledgers = await findLedgers(target);
-  if (ledgers.length === 0) return null;
+  return accessFromLedgers(await findLedgers(target, userId), userId);
+}
 
+/** 台帳の候補（メンバー行付き）から、ユーザーがアクセスできる最初の台帳を選ぶ */
+function accessFromLedgers(
+  ledgers: LedgerWithMembership[],
+  userId: string,
+): LedgerAccess | null {
   const owned = ledgers.find((l) => l.owner_user_id === userId);
   if (owned) {
     return {
@@ -104,16 +123,9 @@ export async function getLedgerAccess(
     };
   }
 
-  const { data: memberships, error } = await getServiceClient()
-    .from("ledger_members")
-    .select("ledger_id, role")
-    .eq("user_id", userId)
-    .in("ledger_id", ledgers.map((l) => l.id));
-  if (error) throw error;
-
   for (const ledger of ledgers) {
-    const m = (memberships ?? []).find(
-      (row: { ledger_id: string }) => row.ledger_id === ledger.id,
+    const m = (ledger.ledger_members ?? []).find((row) =>
+      row.user_id === userId
     );
     if (m) {
       return {
@@ -193,28 +205,34 @@ export async function requireJournalAccess(
   journalId: string,
   permission?: AppPermission,
 ): Promise<LedgerAccess & { journal: JournalRef }> {
-  const { data: journal, error } = await getServiceClient()
+  const userId = c.get("userId");
+  // 仕訳・台帳・本人のメンバー行を 1 回の問い合わせで取る（DB との往復を減らすため）
+  const { data, error } = await getServiceClient()
     .from("journals")
-    .select("id, ledger_id, submitted_by_user_id, status, journal_date")
+    .select(
+      `id, ledger_id, submitted_by_user_id, status, journal_date, ledgers!inner(${LEDGER_COLUMNS})`,
+    )
     .eq("id", journalId)
+    .eq("ledgers.ledger_members.user_id", userId)
     .maybeSingle();
   if (error) throw error;
   // 仕訳が無い場合とアクセス権が無い場合を同じ 404 にする（仕訳 ID の存在を推測させない）
   const notFound = () =>
     httpError(404, "仕訳が見つからないか、アクセス権限がありません");
-  if (!journal) {
+  if (!data) {
     throw notFound();
   }
-  const access = await getLedgerRole(c, {
-    ledgerId: (journal as JournalRef).ledger_id,
-  });
+  const { ledgers, ...journal } = data as unknown as JournalRef & {
+    ledgers: LedgerWithMembership | null;
+  };
+  const access = ledgers ? accessFromLedgers([ledgers], userId) : null;
   if (!access) {
     throw notFound();
   }
   if (permission && !hasPermission(access.role, permission)) {
     throw httpError(403, "この操作を行う権限がありません");
   }
-  return { ...access, journal: journal as JournalRef };
+  return { ...access, journal };
 }
 
 /**
