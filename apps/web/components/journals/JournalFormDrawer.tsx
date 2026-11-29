@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { Button, Drawer, Group, Title } from '@mantine/core';
+import { Button, Drawer, Text } from '@mantine/core';
 import { IconPlus } from '@tabler/icons-react';
 import { JournalForm } from '@/components/journals/JournalForm';
 import type { AccountCode, Contact, SubAccount } from '@/components/journals/JournalForm';
@@ -55,7 +55,7 @@ export function JournalFormDrawer({
       <Drawer
         opened={opened}
         onClose={() => setOpened(false)}
-        title={<Title order={4}>仕訳を登録</Title>}
+        title={<Text fw={700} size="lg">仕訳を登録</Text>}
         position="right"
         size="85%"
         padding="md"

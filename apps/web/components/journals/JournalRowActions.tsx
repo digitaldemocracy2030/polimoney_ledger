@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { Alert, Button, Drawer, Group, Loader, Modal, Stack, Text, Title } from '@mantine/core';
+import { Alert, Button, Drawer, Group, Loader, Modal, Stack, Text } from '@mantine/core';
 import { apiFetch } from '@/lib/api-client';
 import { JournalForm, getFormEditError } from '@/components/journals/JournalForm';
 import type {
@@ -118,7 +118,7 @@ export function JournalRowActions({ journal, context }: JournalRowActionsProps) 
       <Drawer
         opened={editOpened}
         onClose={() => setEditOpened(false)}
-        title={<Title order={4}>仕訳を編集</Title>}
+        title={<Text fw={700} size="lg">仕訳を編集</Text>}
         position="right"
         size="85%"
         padding="md"
