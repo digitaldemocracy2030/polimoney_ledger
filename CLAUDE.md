@@ -39,7 +39,7 @@ npm run build:web
 
 ### API（apps/api）
 
-- 全ルートは `/v1` 配下。`GET /v1/health` 以外は `lib/auth.ts` の `requireAuth`（Bearer JWT を `supabase.auth.getClaims` で検証。`user` はトークンの claims から作るので、`user_metadata` はトークン発行時点の値）。`c.get("userId" | "user" | "accessToken" | "supabase")`。ルーターは `new Hono<AppEnv>()`（`lib/types.ts`）。
+- 全ルートは `/v1` 配下。`GET /v1/health` 以外は `lib/auth.ts` の `requireAuth`（Bearer JWT を `supabase.auth.getUser` で検証）。`c.get("userId" | "user" | "accessToken" | "supabase")`。ルーターは `new Hono<AppEnv>()`（`lib/types.ts`）。
 - **DB アクセスは `c.get("supabase")`（ユーザーの JWT 付き、RLS 適用）が原則。** `getServiceClient()`（service_role）は auth.admin、他ユーザーにまたがる操作（招待・オーナー譲渡）、Hub 同期、RLS で表せない Storage 操作だけに使い、**必ず先に `lib/authz.ts`（`requireLedgerRole` / `requireLedgerPermission` / `requireJournalAccess` 等）で権限を確認する**。
 - エラーは JSON `{ error: string }`（日本語）。`lib/errors.ts` の `httpError` を throw すれば `app.ts` の `onError` がそのまま返す。Hub 失敗は 502。
 - 権限の定義は `packages/shared/src/permissions.ts` と SQL 側 `public.role_has_permission`（`supabase/migrations/20261121100000_api_user_scoped_rls.sql`）の 2 か所。片方を変えたらもう片方も変える。

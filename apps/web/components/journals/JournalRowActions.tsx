@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { Alert, Button, Drawer, Group, Loader, Modal, Stack, Text, Title } from '@mantine/core';
 import { apiFetch } from '@/lib/api-client';
-import { JournalForm, isFormEditable } from '@/components/journals/JournalForm';
+import { JournalForm, getFormEditError } from '@/components/journals/JournalForm';
 import type {
   AccountCode,
   Contact,
@@ -19,8 +19,12 @@ export interface JournalEditContext {
   contacts: Contact[];
   subAccounts: SubAccount[];
   canManageContacts: boolean;
-  /** 下書きを変更できるか（submitJournal。起票者以外の下書きは API が approveJournal を確かめる） */
+  /** ログイン中のユーザー ID */
+  currentUserId: string;
+  /** 自分が起票した下書きを変更できるか（submitJournal） */
   canEditDraft: boolean;
+  /** 他のメンバーが起票した下書きを変更できるか（approveJournal） */
+  canEditOthersDraft: boolean;
   /** 承認済みの仕訳を変更できるか（registerJournal） */
   canEditApproved: boolean;
   /** 締め済みの年度なら変更しない */
@@ -30,7 +34,12 @@ export interface JournalEditContext {
 }
 
 interface JournalRowActionsProps {
-  journal: { id: string; description: string; status: 'draft' | 'approved' };
+  journal: {
+    id: string;
+    description: string;
+    status: 'draft' | 'approved';
+    submitted_by_user_id?: string | null;
+  };
   context: JournalEditContext;
 }
 
@@ -43,9 +52,13 @@ export function JournalRowActions({ journal, context }: JournalRowActionsProps) 
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
+  // API の assertCanModify と同じ条件（ボタンを押してから 403 にならないように）
+  const isSubmitter = !!context.currentUserId && journal.submitted_by_user_id === context.currentUserId;
   const canModify =
     !context.isReadOnly &&
-    (journal.status === 'approved' ? context.canEditApproved : context.canEditDraft);
+    (journal.status === 'approved'
+      ? context.canEditApproved
+      : (isSubmitter && context.canEditDraft) || context.canEditOthersDraft);
   if (!canModify) return null;
 
   const openEdit = async () => {
@@ -57,9 +70,8 @@ export function JournalRowActions({ journal, context }: JournalRowActionsProps) 
       const body = await res.json().catch(() => null);
       if (!res.ok) throw new Error(body?.error || '仕訳の取得に失敗しました');
       const data = (body?.journal ?? body) as EditableJournal;
-      if (!isFormEditable(data)) {
-        throw new Error('明細が 3 行以上ある仕訳は、この画面では編集できません');
-      }
+      const editError = getFormEditError(data, context.accountCodes);
+      if (editError) throw new Error(editError);
       setEditing(data);
     } catch (err) {
       setEditError(err instanceof Error ? err.message : '仕訳の取得に失敗しました');

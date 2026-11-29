@@ -27,6 +27,7 @@ const JOURNAL_LIST_COLUMNS = `
   description,
   status,
   contact_id,
+  submitted_by_user_id,
   created_at,
   journal_entries (
     id,

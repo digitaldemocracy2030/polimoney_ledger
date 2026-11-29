@@ -7,7 +7,7 @@
 
 import { createMiddleware } from "hono/factory";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import type { AppEnv, AuthUser } from "./types.ts";
+import type { AppEnv } from "./types.ts";
 import {
   createUserClient,
   getSupabasePublishableKey,
@@ -43,25 +43,16 @@ export const requireAuth = createMiddleware<AppEnv>(async (c, next) => {
     return c.json({ error: "認証が必要です" }, 401);
   }
 
-  // getClaims は、プロジェクトが非対称鍵で JWT に署名していれば公開鍵（JWKS、キャッシュされる）で
-  // 手元で検証し、Supabase Auth への問い合わせを省く。共有鍵（HS256）のままなら getUser で検証する
-  const { data, error } = await getAuthClient().auth.getClaims(token);
-  const claims = data?.claims;
-  if (error || !claims?.sub || claims.role !== "authenticated") {
+  const { data, error } = await getAuthClient().auth.getUser(token);
+  if (error || !data.user) {
     return c.json(
       { error: "認証の有効期限が切れたか、無効なトークンです" },
       401,
     );
   }
 
-  const user: AuthUser = {
-    id: claims.sub,
-    email: typeof claims.email === "string" ? claims.email : undefined,
-    user_metadata: (claims.user_metadata ?? {}) as AuthUser["user_metadata"],
-    app_metadata: (claims.app_metadata ?? {}) as AuthUser["app_metadata"],
-  };
-  c.set("userId", user.id);
-  c.set("user", user);
+  c.set("userId", data.user.id);
+  c.set("user", data.user);
   c.set("accessToken", token);
   c.set("supabase", createUserClient(token));
 

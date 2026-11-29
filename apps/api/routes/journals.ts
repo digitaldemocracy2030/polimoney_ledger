@@ -548,6 +548,20 @@ journalsRouter.delete("/:id", async (c) => {
   const supabase = c.get("supabase");
   await assertYearOpen(access.ledgerId, access.journal.journal_date);
 
+  // 承認済み（Hub に同期済み）の仕訳は、先に公開データから消す。
+  // Ledger の行を先に消すと、Hub の削除に失敗したときに公開データだけが残り、再同期でも消せなくなるため
+  if (access.journal.status === "approved") {
+    try {
+      await deleteSyncedJournal(id, { userId: access.ownerUserId });
+    } catch (syncError) {
+      console.error("[Delete] Hub sync failed:", syncError);
+      throw httpError(
+        502,
+        "公開データから仕訳を削除できなかったため、削除を中止しました。時間をおいてもう一度お試しください",
+      );
+    }
+  }
+
   // 証憑ファイルのパスを控えておく（media_assets は CASCADE で消える）
   const { data: assets } = await supabase
     .from("media_assets")
@@ -576,15 +590,6 @@ journalsRouter.delete("/:id", async (c) => {
       .remove(paths);
     if (storageError) {
       console.warn("Failed to remove receipt files (non-fatal):", storageError);
-    }
-  }
-
-  // 承認済み（Hub に同期済みのはず）の仕訳は、公開データからも消す（best-effort）
-  if (access.journal.status === "approved") {
-    try {
-      await deleteSyncedJournal(id, { userId: access.ownerUserId });
-    } catch (syncError) {
-      console.error("[Delete] Hub sync failed (non-fatal):", syncError);
     }
   }
 

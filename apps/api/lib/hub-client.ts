@@ -436,10 +436,13 @@ export async function getAccountCodes(params?: {
     `/api/v1/master/account-codes${query}`,
     { userId: params?.userId },
   );
-  accountCodesCache.set(cacheKey, {
-    data: result.data,
-    expiresAt: Date.now() + ACCOUNT_CODES_TTL_MS,
-  });
+  // 空のときは覚えない（Hub の起動直後などに空が返ると、その間ずっと仕訳を登録できなくなるため）
+  if (result.data?.length > 0) {
+    accountCodesCache.set(cacheKey, {
+      data: result.data,
+      expiresAt: Date.now() + ACCOUNT_CODES_TTL_MS,
+    });
+  }
   return result.data;
 }
 

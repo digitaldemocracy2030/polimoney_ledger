@@ -35,6 +35,7 @@ interface Journal {
   description: string;
   status: 'draft' | 'approved';
   contact_id: string | null;
+  submitted_by_user_id?: string | null;
   created_at: string;
   journal_entries: JournalEntry[];
   /** 仕訳 → 関係者は多対一なので PostgREST はオブジェクトで返す */
@@ -91,13 +92,14 @@ function createAccountTypeGetter(accountCodes?: AccountCode[]): (code: string) =
     if (code.startsWith('EXP_')) return 'expense';
     if (code.startsWith('REV_')) return 'revenue';
     if (code.startsWith('SUBSIDY_')) return 'subsidy';
+    if (code.startsWith('EQUITY_')) return 'equity';
     return undefined;
   };
 }
 
 /**
- * 収入・支出・振替のどれか。借方に費用があれば支出、貸方に収入（公費負担を含む）があれば収入、
- * どちらも無ければ（資産どうしの移動など）振替
+ * 収入・支出・振替のどれか。借方に費用があれば支出、貸方に収入（公費負担・元入金などの純資産を含む。
+ * 登録フォームの「収入」と同じ）があれば収入、どちらも無ければ（資産どうしの移動など）振替
  */
 function getJournalKind(
   entries: JournalEntry[],
@@ -109,7 +111,7 @@ function getJournalKind(
   if (
     entries.some((e) => {
       const type = getAccountType(e.account_code);
-      return e.credit_amount > 0 && (type === 'revenue' || type === 'subsidy');
+      return e.credit_amount > 0 && (type === 'revenue' || type === 'subsidy' || type === 'equity');
     })
   ) {
     return 'income';

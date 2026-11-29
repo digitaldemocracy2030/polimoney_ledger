@@ -319,6 +319,8 @@ electionsRouter.get("/:id/ledger", async (c) => {
       ledgerId: access.ledgerId,
       // 画面の操作可否（仕訳の即時登録など）を決めるためのロール
       myRole: access.role,
+      // 下書きの編集・削除ボタンを、起票者本人に出すため
+      myUserId: c.get("userId"),
     });
   } catch (error) {
     console.error("Failed to fetch election ledger:", error);

@@ -72,6 +72,7 @@ export default function ElectionLedgerPage() {
   const [subAccounts, setSubAccounts] = useState<SubAccount[]>([]);
   const [ledgerId, setLedgerId] = useState<string>('');
   const [myRole, setMyRole] = useState<string>('viewer');
+  const [myUserId, setMyUserId] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -91,6 +92,7 @@ export default function ElectionLedgerPage() {
       setSubAccounts(data.subAccounts ?? []);
       setLedgerId(data.ledgerId ?? '');
       setMyRole(data.myRole ?? 'viewer');
+      setMyUserId(data.myUserId ?? '');
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'エラーが発生しました');
@@ -201,7 +203,9 @@ export default function ElectionLedgerPage() {
               contacts,
               subAccounts,
               canManageContacts,
+              currentUserId: myUserId,
               canEditDraft: canSubmit,
+              canEditOthersDraft: hasPermission(role, 'approveJournal'),
               canEditApproved: canRegister,
               onChanged: fetchLedger,
             }}

@@ -82,6 +82,8 @@ interface PageData {
   ledgerId: string;
   /** この台帳での自分のロール */
   myRole: string;
+  /** ログイン中のユーザー ID（下書きの起票者かどうかの判定用） */
+  myUserId: string;
 }
 
 function OrganizationLedgerContent() {
@@ -148,6 +150,7 @@ function OrganizationLedgerContent() {
     years,
     ledgerId,
     myRole,
+    myUserId,
   } = data;
   const role = roleFromString(myRole);
   const currentStatus = closureStatuses.find((s) => s.fiscal_year === selectedYear);
@@ -242,7 +245,9 @@ function OrganizationLedgerContent() {
             contacts,
             subAccounts,
             canManageContacts,
+            currentUserId: myUserId,
             canEditDraft: canSubmit,
+            canEditOthersDraft: hasPermission(role, 'approveJournal'),
             canEditApproved: canRegister,
             isReadOnly: isYearClosed,
             onChanged: fetchLedger,

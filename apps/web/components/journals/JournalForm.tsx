@@ -77,14 +77,39 @@ export interface EditableJournal {
   }[];
 }
 
-/** フォームで編集できる仕訳か（借方 1 行・貸方 1 行の仕訳だけ） */
-export function isFormEditable(journal: EditableJournal): boolean {
+/**
+ * フォームで編集できない仕訳なら、その理由を返す（編集できれば null）。
+ * 借方 1 行・貸方 1 行で、どちらの科目もフォームの選択肢にある仕訳だけ編集できる
+ * （選択肢に無い科目は画面に出ないまま保存されてしまうため）
+ */
+export function getFormEditError(journal: EditableJournal, accountCodes: AccountCode[]): string | null {
   const entries = journal.journal_entries;
-  return (
-    entries.length === 2 &&
-    entries.filter((e) => e.debit_amount > 0).length === 1 &&
-    entries.filter((e) => e.credit_amount > 0).length === 1
-  );
+  const debit = entries.filter((e) => e.debit_amount > 0);
+  const credit = entries.filter((e) => e.credit_amount > 0);
+  if (entries.length !== 2 || debit.length !== 1 || credit.length !== 1) {
+    return '明細が 3 行以上ある仕訳は、この画面では編集できません';
+  }
+  const options = accountOptions(inferEntryType(journal, accountCodes), accountCodes);
+  const ok =
+    options.debit.some((a) => a.code === debit[0].account_code) &&
+    (options.credit.some((a) => a.code === credit[0].account_code) ||
+      credit[0].account_code === PUBLIC_SUBSIDY_ACCOUNT_CODE);
+  return ok ? null : 'この仕訳の勘定科目は、この画面では編集できません';
+}
+
+/** 支出・収入・振替ごとの、借方・貸方の科目の選択肢（フォームの表示と同じ） */
+function accountOptions(entryType: EntryType, accountCodes: AccountCode[]) {
+  const assets = accountCodes.filter((a) => a.type === 'asset');
+  if (entryType === 'expense') {
+    return { debit: accountCodes.filter((a) => a.type === 'expense'), credit: assets };
+  }
+  if (entryType === 'revenue') {
+    return {
+      debit: assets,
+      credit: accountCodes.filter((a) => a.type === 'revenue' || a.type === 'equity'),
+    };
+  }
+  return { debit: assets, credit: assets };
 }
 
 /** 仕訳の明細から、フォームの支出・収入・振替のどれかを決める */
@@ -178,8 +203,13 @@ export function JournalForm({
   const [creditAccountCode, setCreditAccountCode] = useState(initialCredit?.account_code ?? '');
   const [debitSubAccountId, setDebitSubAccountId] = useState(initialDebit?.sub_account_id ?? '');
   const [creditSubAccountId, setCreditSubAccountId] = useState(initialCredit?.sub_account_id ?? '');
-  const [classification, setClassification] = useState<'pre-campaign' | 'campaign'>(
-    journal?.classification === 'pre-campaign' ? 'pre-campaign' : 'campaign',
+  // 編集では元の値（未設定なら未選択）のままにする。新規は「選挙運動」
+  const [classification, setClassification] = useState<'' | 'pre-campaign' | 'campaign'>(() =>
+    !journal
+      ? 'campaign'
+      : journal.classification === 'pre-campaign' || journal.classification === 'campaign'
+        ? journal.classification
+        : '',
   );
   const [politicalGrantAmount, setPoliticalGrantAmount] = useState(amountText(journal?.amount_political_grant));
   const [politicalFundAmount, setPoliticalFundAmount] = useState(amountText(journal?.amount_political_fund));
@@ -309,7 +339,7 @@ export function JournalForm({
           journal_date: date,
           description,
           contact_id: entryType !== 'transfer' ? contactId : null,
-          classification: ledgerType === 'election' ? classification : null,
+          classification: ledgerType === 'election' ? classification || null : null,
           non_monetary_basis: nonMonetaryBasis || null,
           notes: notes || null,
           amount_political_grant: politicalGrantAmount ? Number(politicalGrantAmount) : 0,
