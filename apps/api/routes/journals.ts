@@ -761,6 +761,21 @@ async function syncApprovedJournal(
   const syncInput: SyncJournalInput = { ...transformed, is_test: isTest };
   await syncJournals([syncInput], { userId: hubUserId });
 
+  // 同期している間に仕訳が削除されていたら、いま送った公開データを消し直す
+  // （削除は Hub → Ledger の順に消すので、同期が後から届くと Hub にだけ残るため）
+  const { data: stillExists, error: existsError } = await svc
+    .from("journals")
+    .select("id")
+    .eq("id", journal.id)
+    .maybeSingle();
+  if (!existsError && !stillExists) {
+    await deleteSyncedJournal(journal.id, { userId: hubUserId });
+    console.warn(
+      `[Approve] Journal ${journal.id} was deleted during Hub sync; removed it from Hub`,
+    );
+    return;
+  }
+
   console.log(`[Approve] Journal ${journal.id} synced to Hub`);
 }
 
