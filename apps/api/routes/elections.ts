@@ -286,7 +286,8 @@ electionsRouter.get("/:id/ledger", async (c) => {
   );
   const supabase = c.get("supabase");
 
-  const election = await getElectionOr404<{
+  // 選挙の確認と台帳のデータの取得を同時に始める（DB との往復を待つ回数を減らす）
+  const electionPromise = getElectionOr404<{
     id: string;
     election_name: string;
     election_date: string;
@@ -296,14 +297,18 @@ electionsRouter.get("/:id/ledger", async (c) => {
     electionId,
     "id, election_name, election_date, hub_politician_id",
   );
+  const dataPromise = Promise.all([
+    fetchLedgerJournals(supabase, access.ledgerId),
+    fetchLedgerContacts(supabase, access.ledgerId, access.ownerUserId),
+    fetchLedgerSubAccounts(supabase, access, "election"),
+    fetchAccountCodes("election", c.get("userId")),
+  ]);
+  // 選挙が無く 404 で抜けるときに、未処理の reject にしない
+  dataPromise.catch(() => {});
+  const election = await electionPromise;
 
   try {
-    const [journals, contacts, subAccounts, accountCodes] = await Promise.all([
-      fetchLedgerJournals(supabase, access.ledgerId),
-      fetchLedgerContacts(supabase, access.ledgerId, access.ownerUserId),
-      fetchLedgerSubAccounts(supabase, access, "election"),
-      fetchAccountCodes("election", c.get("userId")),
-    ]);
+    const [journals, contacts, subAccounts, accountCodes] = await dataPromise;
 
     return c.json({
       election,
@@ -314,6 +319,8 @@ electionsRouter.get("/:id/ledger", async (c) => {
       ledgerId: access.ledgerId,
       // 画面の操作可否（仕訳の即時登録など）を決めるためのロール
       myRole: access.role,
+      // 下書きの編集・削除ボタンを、起票者本人に出すため
+      myUserId: c.get("userId"),
     });
   } catch (error) {
     console.error("Failed to fetch election ledger:", error);
