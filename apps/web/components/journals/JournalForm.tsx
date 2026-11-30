@@ -189,6 +189,8 @@ export function JournalForm({
 }: JournalFormProps) {
   const router = useRouter();
   const isEdit = !!journal;
+  // 関係者が未設定のまま登録された仕訳は、編集でも未設定のまま保存できる（新規登録では必須）
+  const isContactRequired = !(isEdit && !journal?.contact_id);
   const initialDebit = journal?.journal_entries.find((e) => e.debit_amount > 0);
   const initialCredit = journal?.journal_entries.find((e) => e.credit_amount > 0);
   const [entryType, setEntryType] = useState<EntryType>(() =>
@@ -303,7 +305,7 @@ export function JournalForm({
       setIsSubmitting(false);
       return;
     }
-    if (entryType !== 'transfer' && !contactId) {
+    if (entryType !== 'transfer' && isContactRequired && !contactId) {
       setMessage({ type: 'error', text: '関係者を選択してください' });
       setIsSubmitting(false);
       return;
@@ -338,7 +340,9 @@ export function JournalForm({
       const payload = {
           journal_date: date,
           description,
-          contact_id: entryType !== 'transfer' ? contactId : null,
+          // 振替は関係者の欄を出さないので、編集では元の関係者をそのまま残す
+          contact_id:
+            entryType !== 'transfer' ? contactId || null : (journal?.contact_id ?? null),
           classification: ledgerType === 'election' ? classification || null : null,
           non_monetary_basis: nonMonetaryBasis || null,
           notes: notes || null,
@@ -566,7 +570,7 @@ export function JournalForm({
                   )}
                   <NativeSelect
                     label="関係者（支払先・寄付者など）"
-                    required
+                    required={isContactRequired}
                     value={contactId}
                     onChange={(e) => setContactId(e.currentTarget.value)}
                     data={[

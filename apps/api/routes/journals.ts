@@ -568,11 +568,24 @@ journalsRouter.delete("/:id", async (c) => {
     .select("storage_path, uploaded_by_user_id, journal_id")
     .eq("journal_id", id);
 
-  // journal_entries / media_assets は ON DELETE CASCADE
-  const { error } = await supabase.from("journals").delete().eq("id", id);
+  // journal_entries / media_assets は ON DELETE CASCADE。
+  // 最初に確かめた状態のままのときだけ消す（その間に下書きが承認・同期されていたら、
+  // Hub に公開データを残したまま Ledger の行だけを消すことになるため）
+  const { data: deleted, error } = await supabase
+    .from("journals")
+    .delete()
+    .eq("id", id)
+    .eq("status", access.journal.status)
+    .select("id");
   if (error) {
     console.error("Failed to delete journal:", error);
     throw httpError(500, "仕訳の削除に失敗しました");
+  }
+  if (!deleted || deleted.length === 0) {
+    throw httpError(
+      409,
+      "仕訳の状態が変わったため、削除しませんでした。画面を読み込み直してから、もう一度お試しください",
+    );
   }
 
   // 他メンバーのフォルダにあるファイルも消すため service client を使う（authz 確認済み）。
